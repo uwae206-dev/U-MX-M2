@@ -1,0 +1,321 @@
+--- a/core/UmxPresets.cpp
++++ b/core/UmxPresets.cpp
+@@ -11,20 +11,30 @@
+ 
+ std::string utf8FromWide(const std::wstring& w) {
+     std::string out;
+-    for (wchar_t c : w) {
+-        if (c < 0x80) out.push_back(static_cast<char>(c));
+-        else if (c < 0x800) {
+-            out.push_back(static_cast<char>(0xC0 | (c >> 6)));
+-            out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+-        } else if (c < 0x10000) {
+-            out.push_back(static_cast<char>(0xE0 | (c >> 12)));
+-            out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+-            out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
++    for (size_t i = 0; i < w.size(); ++i) {
++        uint32_t c = static_cast<uint32_t>(w[i]);
++        // Combine UTF-16 surrogate pairs on Windows (wchar_t is 16-bit there).
++        if (c >= 0xD800u && c <= 0xDBFFu && i + 1 < w.size()) {
++            const uint32_t lo = static_cast<uint32_t>(w[i + 1]);
++            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
++                c = 0x10000u + ((c - 0xD800u) << 10) + (lo - 0xDC00u);
++                ++i;
++            }
++        }
++        if (c < 0x80u) {
++            out.push_back(static_cast<char>(c));
++        } else if (c < 0x800u) {
++            out.push_back(static_cast<char>(0xC0u | (c >> 6)));
++            out.push_back(static_cast<char>(0x80u | (c & 0x3Fu)));
++        } else if (c < 0x10000u) {
++            out.push_back(static_cast<char>(0xE0u | (c >> 12)));
++            out.push_back(static_cast<char>(0x80u | ((c >> 6) & 0x3Fu)));
++            out.push_back(static_cast<char>(0x80u | (c & 0x3Fu)));
+         } else {
+-            out.push_back(static_cast<char>(0xF0 | (c >> 18)));
+-            out.push_back(static_cast<char>(0x80 | ((c >> 12) & 0x3F)));
+-            out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+-            out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
++            out.push_back(static_cast<char>(0xF0u | (c >> 18)));
++            out.push_back(static_cast<char>(0x80u | ((c >> 12) & 0x3Fu)));
++            out.push_back(static_cast<char>(0x80u | ((c >> 6) & 0x3Fu)));
++            out.push_back(static_cast<char>(0x80u | (c & 0x3Fu)));
+         }
+     }
+     return out;
+--- a/app/UmxWindow.cpp
++++ b/app/UmxWindow.cpp
+@@ -3,6 +3,8 @@
+ #include "resource.h"
+ 
+ #include <algorithm>
++#include <cwchar>
++#include <windowsx.h>
+ #include <cmath>
+ #include <filesystem>
+ #include <shellapi.h>
+@@ -33,7 +35,7 @@
+     wc.lpfnWndProc = &Window::wndProc;
+     wc.hInstance = inst_;
+     wc.hIcon = LoadIconW(inst_, MAKEINTRESOURCEW(IDI_U_MX));
+-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
++    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
+     wc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+     wc.lpszClassName = kClassName;
+     wc.hIconSm = wc.hIcon;
+--- a/app/UmxVisualizer.cpp
++++ b/app/UmxVisualizer.cpp
+@@ -42,6 +42,7 @@
+     const int bars = expanded ? 96 : 48;
+     const float barStep = w / static_cast<float>(bars);
+     const size_t specN = spectrum.size();
++    if (specN == 0) return;
+     for (int i = 0; i < bars; ++i) {
+         const double t0 = std::pow(static_cast<double>(i) / bars, 1.7);
+         const double t1 = std::pow(static_cast<double>(i + 1) / bars, 1.7);
+--- a/app/UmxRenderer.h
++++ b/app/UmxRenderer.h
+@@ -43,7 +43,7 @@
+                 D2D1_COLOR_F stroke = {}, float sw = 0.0f);
+     void text(const wchar_t* s, D2D1_RECT_F box, float size, D2D1_COLOR_F col,
+               bool bold = false, bool mono = false,
+-              D2D1_TEXT_ALIGNMENT align = D2D1_TEXT_ALIGNMENT_NEAR);
++              DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING);
+ 
+ private:
+     void releaseTargetResources();
+@@ -54,13 +54,14 @@
+                                float radiusX, float radiusY,
+                                const D2D1_GRADIENT_STOP* stops, UINT32 count);
+     IDWriteTextFormat* fontFormat(float size, bool bold, bool mono,
+-                                  D2D1_TEXT_ALIGNMENT align);
++                                  DWRITE_TEXT_ALIGNMENT align);
+     static D2D1_COLOR_F color(uint32_t argb);
+ 
+     HWND hwnd_ = nullptr;
+     ID2D1Factory* factory_ = nullptr;
+     IDWriteFactory* writeFactory_ = nullptr;
+     ID2D1RenderTarget* rt_ = nullptr;
++    ID2D1HwndRenderTarget* hwndRT_ = nullptr;
+     ID2D1BitmapRenderTarget* staticRT_ = nullptr;
+     ID2D1Bitmap* staticBmp_ = nullptr;
+     UINT pxW_ = 0, pxH_ = 0;
+--- a/app/UmxRenderer.cpp
++++ b/app/UmxRenderer.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <cmath>
+ #include <cstring>
++#include <cwchar>
+ 
+ namespace umx {
+ namespace {
+@@ -16,7 +17,7 @@
+     return D2D1::ColorF(r, g, b, a);
+ }
+ D2D1_POINT_2F pt(float x, float y) { return D2D1::Point2F(x, y); }
+-uint64_t fontKey(float size, bool bold, bool mono, D2D1_TEXT_ALIGNMENT align) {
++uint64_t fontKey(float size, bool bold, bool mono, DWRITE_TEXT_ALIGNMENT align) {
+     uint32_t sb;
+     std::memcpy(&sb, &size, sizeof(sb));
+     return (static_cast<uint64_t>(sb) << 8) |
+@@ -29,7 +30,7 @@
+ Renderer::Renderer() = default;
+ Renderer::~Renderer() {
+     releaseTargetResources();
+-    if (rt_) { rt_->Release(); rt_ = nullptr; }
++    if (rt_) { rt_->Release(); rt_ = nullptr; hwndRT_ = nullptr; }
+     for (auto& kv : fonts_) if (kv.second) kv.second->Release();
+     fonts_.clear();
+     if (writeFactory_) { writeFactory_->Release(); writeFactory_ = nullptr; }
+@@ -56,6 +57,7 @@
+                 D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+             D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(w, h)), &hwndRT)))
+         return false;
++    hwndRT_ = hwndRT;
+     rt_ = hwndRT;
+     resize(w, h);
+     return true;
+@@ -73,7 +75,7 @@
+ void Renderer::resize(UINT pixelW, UINT pixelH) {
+     if (!rt_ || pixelW == 0 || pixelH == 0) return;
+     pxW_ = pixelW; pxH_ = pixelH;
+-    rt_->Resize(D2D1::SizeU(pixelW, pixelH));
++    if (hwndRT_) hwndRT_->Resize(D2D1::SizeU(pixelW, pixelH));
+     const float sx = static_cast<float>(pixelW) / kStageW;
+     const float sy = static_cast<float>(pixelH) / kStageH;
+     scale_ = sx < sy ? sx : sy;
+@@ -143,7 +145,7 @@
+ }
+ 
+ IDWriteTextFormat* Renderer::fontFormat(float size, bool bold, bool mono,
+-                                        D2D1_TEXT_ALIGNMENT align) {
++                                        DWRITE_TEXT_ALIGNMENT align) {
+     const uint64_t key = fontKey(size, bold, mono, align);
+     auto it = fonts_.find(key);
+     if (it != fonts_.end()) return it->second;
+@@ -196,7 +198,7 @@
+     if (stroke.a > 0.0f && sw > 0.0f) rt_->DrawEllipse(e, solid(stroke), sw);
+ }
+ void Renderer::text(const wchar_t* s, D2D1_RECT_F box, float size, D2D1_COLOR_F c,
+-                    bool bold, bool mono, D2D1_TEXT_ALIGNMENT align) {
++                    bool bold, bool mono, DWRITE_TEXT_ALIGNMENT align) {
+     if (!s || !*s) return;
+     IDWriteTextFormat* fmt = fontFormat(size, bold, mono, align);
+     if (fmt) rt_->DrawTextW(s, static_cast<UINT32>(wcslen(s)), fmt, box, solid(c),
+@@ -250,7 +252,7 @@
+     D2D1_POINT_2F badge[4] = {pt(565,20),pt(835,20),pt(860,84),pt(540,84)};
+     polygon(badge, 4, amberBrush, solid(col(0xFFFF9F1C)), 2.0f);
+     text(L"MUSIC XTRA // U-MX", D2D1::RectF(550, 34, 850, 72), 18.0f,
+-         col(0xFFFFD280), true, true, D2D1_TEXT_ALIGNMENT_CENTER);
++         col(0xFFFFD280), true, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+ 
+     // Panels (exact SVG polygons)
+     D2D1_POINT_2F eqP[4] = {pt(38,102),pt(486,102),pt(454,398),pt(38,398)};
+@@ -267,7 +269,7 @@
+     text(L"EQUALIZER", D2D1::RectF(62, 114, 330, 146), 20.0f, col(0xFFE8F8FF), true);
+     text(L"DAFTAR MUSIK", D2D1::RectF(62, 426, 360, 458), 20.0f, col(0xFFE8F8FF), true);
+     text(L"VISUALIZER", D2D1::RectF(540, 116, 860, 152), 24.0f, col(0xFFEEFAFF), true,
+-         false, D2D1_TEXT_ALIGNMENT_CENTER);
++         false, DWRITE_TEXT_ALIGNMENT_CENTER);
+     text(L"EFEK", D2D1::RectF(938, 114, 1200, 146), 20.0f, col(0xFFE8F8FF), true);
+     text(L"FITUR TAMBAHAN LAINNYA", D2D1::RectF(968, 426, 1350, 458), 18.0f,
+          col(0xFFE8F8FF), true);
+@@ -277,11 +279,11 @@
+     circle(pt(1145, 212), 34.0f, {}, col(0xA6FF9F1C), 2.5f);
+     circle(pt(1275, 212), 34.0f, {}, col(0x8C00E5FF), 2.5f);
+     text(L"REVERB", D2D1::RectF(970, 164, 1060, 182), 10.0f, col(0xFFA8D8EC),
+-         false, true, D2D1_TEXT_ALIGNMENT_CENTER);
++         false, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+     text(L"DELAY", D2D1::RectF(1100, 164, 1190, 182), 10.0f, col(0xFFA8D8EC),
+-         false, true, D2D1_TEXT_ALIGNMENT_CENTER);
++         false, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+     text(L"PAN", D2D1::RectF(1230, 164, 1320, 182), 10.0f, col(0xFFA8D8EC),
+-         false, true, D2D1_TEXT_ALIGNMENT_CENTER);
++         false, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+     circle(pt(628, 458), 24.0f, {}, col(0x8C00E5FF), 1.5f);
+     circle(pt(772, 458), 24.0f, {}, col(0x8C00E5FF), 1.5f);
+     circle(pt(700, 458), 34.0f, col(0x2400E5FF), col(0xFF00E5FF), 2.2f);
+@@ -289,13 +291,13 @@
+     // Header system buttons
+     circle(pt(1238, 54), 16.0f, col(0xFF0D2235), col(0xA600E5FF), 1.5f);
+     text(L"?", D2D1::RectF(1222, 38, 1254, 70), 17.0f, col(0xFFE6F7FF),
+-         true, false, D2D1_TEXT_ALIGNMENT_CENTER);
++         true, false, DWRITE_TEXT_ALIGNMENT_CENTER);
+     rect(D2D1::RectF(1268, 38, 1300, 70), col(0xFF0D2235), col(0x5900E5FF), 1.0f);
+     text(L"=", D2D1::RectF(1268, 40, 1300, 70), 16.0f, col(0xFFCDEEFF),
+-         true, true, D2D1_TEXT_ALIGNMENT_CENTER);
++         true, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+     rect(D2D1::RectF(1308, 38, 1340, 70), col(0xFF0D2235), col(0x5900E5FF), 1.0f);
+     text(L"[]", D2D1::RectF(1308, 40, 1340, 70), 13.0f, col(0xFFCDEEFF),
+-         true, true, D2D1_TEXT_ALIGNMENT_CENTER);
++         true, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+ 
+     staticRT_->EndDraw();
+     if (SUCCEEDED(staticRT_->GetBitmap(&staticBmp_))) { /* cached */ }
+--- a/app/UmxFullPage.cpp
++++ b/app/UmxFullPage.cpp
+@@ -33,7 +33,7 @@
+                   active ? rgba(90, 255, 159, 28) : rgba(220, 8, 28, 46),
+                   active ? (amber ? kAmberBright : kAmber) : (amber ? kAmber : rgba(150, 0, 229, 255)), 1.0f);
+     r.text(label, box, fontSize, (active || amber) ? kAmberBright : kCyanBright,
+-           active, true, D2D1_TEXT_ALIGNMENT_CENTER);
++           active, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+ }
+ 
+ } // namespace
+--- a/app/UmxControls.cpp
++++ b/app/UmxControls.cpp
+@@ -447,7 +447,7 @@
+                   active ? rgba(90, 255, 159, 28) : rgba(220, 8, 28, 46),
+                   active ? (amber ? kAmberBright : kAmber) : (amber ? kAmber : rgba(150, 0, 229, 255)), 1.0f);
+     r.text(label, box, fontSize, (active || amber) ? kAmberBright : kCyanBright,
+-           active, true, D2D1_TEXT_ALIGNMENT_CENTER);
++           active, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+ }
+ static void drawSlider(Renderer& r, const D2D1_RECT_F& box, double norm, const wchar_t* label,
+                        const std::wstring& valueText) {
+@@ -455,7 +455,7 @@
+     r.text(label, D2D1::RectF(box.left, box.top - 14, box.right, box.top + 2),
+            9.0f, kMuted, false, true);
+     r.text(valueText.c_str(), D2D1::RectF(box.left, box.top - 14, box.right, box.top + 2),
+-           9.0f, kAmberBright, false, true, D2D1_TEXT_ALIGNMENT_FAR);
++           9.0f, kAmberBright, false, true, DWRITE_TEXT_ALIGNMENT_TRAILING);
+     r.rect(D2D1::RectF(box.left, cy - 2, box.right, cy + 2), kDark, {}, 0);
+     const float tx = box.left + static_cast<float>(norm) * (box.right - box.left);
+     r.circle(D2D1::Point2F(tx, cy), 6.0f, kAmberBright, kAmber, 1.0f);
+@@ -470,9 +470,9 @@
+                                             c.y - std::cos(angle) * (rad - 8.0f));
+     r.line(c, tip, amber ? kAmberBright : kCyanBright, 3.0f);
+     r.text(label, D2D1::RectF(c.x - 50, c.y - 52, c.x + 50, c.y - 36),
+-           10.0f, kMuted, false, true, D2D1_TEXT_ALIGNMENT_CENTER);
++           10.0f, kMuted, false, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+     r.text(val.c_str(), D2D1::RectF(c.x - 40, c.y + 40, c.x + 40, c.y + 56),
+-           10.0f, amber ? kAmberBright : kCyanBright, false, true, D2D1_TEXT_ALIGNMENT_CENTER);
++           10.0f, amber ? kAmberBright : kCyanBright, false, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+ }
+ 
+ void ControlSystem::drawHeader(Renderer& r) {
+@@ -503,9 +503,9 @@
+         r.line(D2D1::Point2F(x + 4, zeroY), D2D1::Point2F(x + 30, zeroY), kAmber, 1.2f);
+         r.rect(D2D1::RectF(x + 10, y, x + 22, y + 8), kAmberBright, kAmber, 0.8f);
+         r.text(fmtDb(db).c_str(), D2D1::RectF(x - 6, 172, x + 40, 188),
+-               8.0f, kCyanBright, false, true, D2D1_TEXT_ALIGNMENT_CENTER);
++               8.0f, kCyanBright, false, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+         r.text(kEqLabel[i], D2D1::RectF(x - 6, 330, x + 40, 344),
+-               8.0f, kMuted, false, true, D2D1_TEXT_ALIGNMENT_CENTER);
++               8.0f, kMuted, false, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+     }
+     drawSlider(r, px(62, 340, 360, 20), (state_.preamp - 0.5) / 1.5,
+                L"AUDIO VALUE · PREAMP", fmtPct(state_.preamp));
+@@ -543,7 +543,7 @@
+ 
+ void ControlSystem::drawTransport(Renderer& r) {
+     r.text(state_.trackTitle.c_str(), pct(38, 19.8, 24, 3.4),
+-           11.0f, kAmberBright, true, false, D2D1_TEXT_ALIGNMENT_CENTER);
++           11.0f, kAmberBright, true, false, DWRITE_TEXT_ALIGNMENT_CENTER);
+     drawHudButton(r, pct(43.1, 56.5, 3.5, 6.4), L"<<");
+     drawHudButton(r, pct(47.6, 55.0, 4.9, 9.0), state_.playing ? L"||" : L">", true, true, 16.0f);
+     drawHudButton(r, pct(53.4, 56.5, 3.5, 6.4), L">>");
+@@ -591,7 +591,7 @@
+     const float dy = 578.0f + static_cast<float>(1.0 - state_.echo) * 44.0f;
+     r.circle(D2D1::Point2F(dx, dy), 7.0f, kAmberBright, kAmber, 1.0f);
+     r.text(L"X: PAN · Y: ECHO", px(1160, 602, 170, 16), 8.0f, kMuted, false, true,
+-           D2D1_TEXT_ALIGNMENT_FAR);
++           DWRITE_TEXT_ALIGNMENT_TRAILING);
+     r.text(L"AUTO-RAPI ON · genre & kualitas otomatis", px(960, 632, 380, 20),
+            9.0f, kCyanBright, false, true);
+     int userCount = 0;
+@@ -650,7 +650,7 @@
+             r.line(D2D1::Point2F(x, 420), D2D1::Point2F(x + 76, 420), kAmber, 2.0f);
+             r.rect(D2D1::RectF(x + 18, y, x + 58, y + 16), kAmberBright, kAmber, 1.0f);
+             r.text(kEqLabel[i], D2D1::RectF(x, 540, x + 76, 566), 13.0f,
+-                   kMuted, false, true, D2D1_TEXT_ALIGNMENT_CENTER);
++                   kMuted, false, true, DWRITE_TEXT_ALIGNMENT_CENTER);
+         }
+     } else if (tab == 1 || tab == 3) {
+         r.text(tab == 1 ? L"EFEK (LAYAR PENUH)" : L"PRESET (LAYAR PENUH)",
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,6 +6,10 @@
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+ 
++# Win32 Unicode ABI: ID2D1RenderTarget::DrawText is macro-mapped to DrawTextW
++# only when UNICODE is defined; IDC_ARROW also expands to MAKEINTRESOURCEW.
++add_compile_definitions(UNICODE _UNICODE _WIN32_WINNT=0x0A02 WINVER=0x0A02)
++
+ if(MSVC)
+   add_compile_options(/W4 /WX /permissive- /utf-8 /fp:precise)
+   add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/EHsc>
+@@ -45,7 +49,8 @@
+ add_executable(test_portable_core
+     tests/test_portable_core.cpp
+     core/UmxWavDecoder.cpp
+-    core/UmxDspGraph.cpp)
++    core/UmxDspGraph.cpp
++    core/UmxPresets.cpp)
+ target_include_directories(test_portable_core PRIVATE core)
+ add_test(NAME portable_core COMMAND test_portable_core)
+ 

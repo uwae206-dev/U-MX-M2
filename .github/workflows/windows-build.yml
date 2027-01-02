@@ -82,8 +82,12 @@ jobs:
               '(add_executable\(test_portable_core[\s\S]*?core/UmxDspGraph\.cpp)(\))',
               "`$1`r`n    core/UmxPresets.cpp`$2"
             )
-            if ($txt -match 'add_executable\(U-MX\b' -and $txt -notmatch 'wd4305') {
-              $txt += "`r`nif(MSVC)`r`n  target_compile_options(U-MX PRIVATE /wd4305 /wd4244)`r`nendif()`r`n"
+            if ($txt -match 'add_executable\(U-MX\b') {
+              if ($txt -notmatch 'wd4305') {
+                $txt += "`r`nif(MSVC)`r`n  target_compile_options(U-MX PRIVATE /wd4305 /wd4244 /wd4100)`r`nendif()`r`n"
+              } elseif ($txt -notmatch 'wd4100') {
+                $txt = $txt -replace '(/wd4305 /wd4244)', '/wd4305 /wd4244 /wd4100'
+              }
             }
             [System.IO.File]::WriteAllText($cmake, $txt, $utf8)
           }

@@ -42,6 +42,41 @@ jobs:
           }
           if (-not (Test-Path 'CMakeLists.txt')) { throw 'CMakeLists.txt missing after extraction' }
 
+      - name: Patch extracted sources for MSVC
+        shell: pwsh
+        run: |
+          # 1. C4005: cegah redefinisi UMX_DSP_EXPORTS di dllmain.cpp
+          $dllmain = 'dsp/dllmain.cpp'
+          if (Test-Path $dllmain) {
+            $txt = Get-Content -Raw $dllmain
+            if ($txt -match '(?m)^#define UMX_DSP_EXPORTS\s*$') {
+              $txt = $txt -replace '(?m)^#define UMX_DSP_EXPORTS\s*$', "#ifndef UMX_DSP_EXPORTS`r`n#define UMX_DSP_EXPORTS`r`n#endif"
+              Set-Content -NoNewline $dllmain $txt
+            }
+          }
+
+          # 2. C4324: bungkus SpscRing di UmxRingBuffer.h untuk MSVC
+          $ring = 'core/UmxRingBuffer.h'
+          if (Test-Path $ring) {
+            $txt = Get-Content -Raw $ring
+            if ($txt -notmatch 'warning\(disable : 4324\)') {
+              $txt = $txt -replace 'namespace umx\s*\{', "namespace umx {`r`n#if defined(_MSC_VER)`r`n#pragma warning(push)`r`n#pragma warning(disable : 4324)`r`n#endif"
+              $txt = $txt -replace '\}\s*//\s*namespace umx', "#if defined(_MSC_VER)`r`n#pragma warning(pop)`r`n#endif`r`n} // namespace umx"
+              Set-Content -NoNewline $ring $txt
+            }
+          }
+
+          # 3. D8016 & C4273: batasi /O2 ke Release + definisi UMX_DSP_EXPORTS pada test_dsp_golden
+          $cmake = 'CMakeLists.txt'
+          if (Test-Path $cmake) {
+            $txt = Get-Content -Raw $cmake
+            $txt = $txt -replace 'target_compile_options\(umx-dsp PRIVATE /O2\)', 'target_compile_options(umx-dsp PRIVATE $<$<CONFIG:Release>:/O2>)'
+            if ($txt -match 'add_executable\(test_dsp_golden' -and $txt -notmatch 'target_compile_definitions\(test_dsp_golden PRIVATE UMX_DSP_EXPORTS\)') {
+              $txt += "`r`ntarget_compile_definitions(test_dsp_golden PRIVATE UMX_DSP_EXPORTS)`r`n"
+            }
+            Set-Content -NoNewline $cmake $txt
+          }
+
       - name: Set up MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
 

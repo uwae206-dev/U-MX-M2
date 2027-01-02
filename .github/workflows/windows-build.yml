@@ -9,6 +9,7 @@ on:
 jobs:
   msvc-x64:
     runs-on: windows-2022
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -45,36 +46,75 @@ jobs:
       - name: Patch extracted sources for MSVC
         shell: pwsh
         run: |
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+
           # 1. C4005: cegah redefinisi UMX_DSP_EXPORTS di dllmain.cpp
           $dllmain = 'dsp/dllmain.cpp'
           if (Test-Path $dllmain) {
-            $txt = Get-Content -Raw -Path $dllmain
+            $txt = [System.IO.File]::ReadAllText($dllmain)
             if ($txt -match '(?m)^#define UMX_DSP_EXPORTS\s*$') {
               $txt = $txt -replace '(?m)^#define UMX_DSP_EXPORTS\s*$', "#ifndef UMX_DSP_EXPORTS`r`n#define UMX_DSP_EXPORTS`r`n#endif"
-              Set-Content -Path $dllmain -Value $txt
+              [System.IO.File]::WriteAllText($dllmain, $txt, $utf8)
             }
           }
 
           # 2. C4324: bungkus SpscRing di UmxRingBuffer.h untuk MSVC
           $ring = 'core/UmxRingBuffer.h'
           if (Test-Path $ring) {
-            $txt = Get-Content -Raw -Path $ring
+            $txt = [System.IO.File]::ReadAllText($ring)
             if ($txt -notmatch 'warning\(disable : 4324\)') {
               $txt = $txt -replace 'namespace umx\s*\{', "namespace umx {`r`n#if defined(_MSC_VER)`r`n#pragma warning(push)`r`n#pragma warning(disable : 4324)`r`n#endif"
               $txt = $txt -replace '\}\s*//\s*namespace umx', "#if defined(_MSC_VER)`r`n#pragma warning(pop)`r`n#endif`r`n} // namespace umx"
-              Set-Content -Path $ring -Value $txt
+              [System.IO.File]::WriteAllText($ring, $txt, $utf8)
             }
           }
 
-          # 3. D8016 & C4273: batasi /O2 ke Release + definisi UMX_DSP_EXPORTS pada test_dsp_golden
+          # 3. CMakeLists.txt: /O2 khusus Release, UMX_DSP_EXPORTS di test_dsp_golden, UmxPresets.cpp di test_portable_core
           $cmake = 'CMakeLists.txt'
           if (Test-Path $cmake) {
-            $txt = Get-Content -Raw -Path $cmake
+            $txt = [System.IO.File]::ReadAllText($cmake)
             $txt = $txt -replace 'target_compile_options\(umx-dsp PRIVATE /O2\)', 'target_compile_options(umx-dsp PRIVATE $<$<CONFIG:Release>:/O2>)'
             if ($txt -match 'add_executable\(test_dsp_golden' -and $txt -notmatch 'target_compile_definitions\(test_dsp_golden PRIVATE UMX_DSP_EXPORTS\)') {
               $txt += "`r`ntarget_compile_definitions(test_dsp_golden PRIVATE UMX_DSP_EXPORTS)`r`n"
             }
-            Set-Content -Path $cmake -Value $txt
+            $txt = [System.Text.RegularExpressions.Regex]::Replace(
+              $txt,
+              '(add_executable\(test_portable_core[\s\S]*?core/UmxDspGraph\.cpp)(\))',
+              "`$1`r`n    core/UmxPresets.cpp`$2"
+            )
+            [System.IO.File]::WriteAllText($cmake, $txt, $utf8)
+          }
+
+          # 4. C4333 di core/UmxPresets.cpp (pada MSVC wchar_t 16-bit, >> 18 memicu C4333)
+          $presets = 'core/UmxPresets.cpp'
+          if (Test-Path $presets) {
+            $txt = [System.IO.File]::ReadAllText($presets)
+            if ($txt -notmatch 'warning\(disable : 4333\)') {
+              $txt = "#if defined(_MSC_VER)`r`n#pragma warning(disable : 4333)`r`n#endif`r`n" + $txt
+              [System.IO.File]::WriteAllText($presets, $txt, $utf8)
+            }
+          }
+
+          # 5. UmxRenderer.cpp: Resize() ada di ID2D1HwndRenderTarget, bukan ID2D1RenderTarget
+          $rendererCpp = 'app/UmxRenderer.cpp'
+          if (Test-Path $rendererCpp) {
+            $txt = [System.IO.File]::ReadAllText($rendererCpp)
+            $txt = $txt -replace 'rt_->Resize\(D2D1::SizeU\(pixelW, pixelH\)\);', 'if (auto* hrt = dynamic_cast<ID2D1HwndRenderTarget*>(rt_)) hrt->Resize(D2D1::SizeU(pixelW, pixelH));'
+            [System.IO.File]::WriteAllText($rendererCpp, $txt, $utf8)
+          }
+
+          # 6. UmxWindow.cpp: windowsx.h untuk GET_X_LPARAM/GET_Y_LPARAM & MAKEINTRESOURCEW(32512)
+          $winCpp = 'app/UmxWindow.cpp'
+          if (Test-Path $winCpp) {
+            $txt = [System.IO.File]::ReadAllText($winCpp)
+            if ($txt -notmatch '#include\s*<windowsx\.h>') {
+              $txt = $txt -replace '(#include\s*<windows\.h>)', "`$1`r`n#include <windowsx.h>"
+              if ($txt -notmatch '#include\s*<windowsx\.h>') {
+                $txt = "#include <windowsx.h>`r`n" + $txt
+              }
+            }
+            $txt = $txt -replace 'LoadCursorW\(\s*nullptr\s*,\s*IDC_ARROW\s*\)', 'LoadCursorW(nullptr, MAKEINTRESOURCEW(32512))'
+            [System.IO.File]::WriteAllText($winCpp, $txt, $utf8)
           }
 
       - name: Set up MSVC developer environment

@@ -48,7 +48,6 @@ jobs:
         run: |
           $utf8 = New-Object System.Text.UTF8Encoding($false)
 
-          # 1. C4005: cegah redefinisi UMX_DSP_EXPORTS di dllmain.cpp
           $dllmain = 'dsp/dllmain.cpp'
           if (Test-Path $dllmain) {
             $txt = [System.IO.File]::ReadAllText($dllmain)
@@ -58,7 +57,6 @@ jobs:
             }
           }
 
-          # 2. C4324: bungkus SpscRing di UmxRingBuffer.h untuk MSVC
           $ring = 'core/UmxRingBuffer.h'
           if (Test-Path $ring) {
             $txt = [System.IO.File]::ReadAllText($ring)
@@ -69,7 +67,6 @@ jobs:
             }
           }
 
-          # 3. CMakeLists.txt: /O2 khusus Release, UMX_DSP_EXPORTS di test_dsp_golden, UmxPresets.cpp di test_portable_core, warning, manifest & mmdevapi U-MX
           $cmake = 'CMakeLists.txt'
           if (Test-Path $cmake) {
             $txt = [System.IO.File]::ReadAllText($cmake)
@@ -98,7 +95,6 @@ jobs:
             [System.IO.File]::WriteAllText($cmake, $txt, $utf8)
           }
 
-          # 4. C4333 di core/UmxPresets.cpp
           $presets = 'core/UmxPresets.cpp'
           if (Test-Path $presets) {
             $txt = [System.IO.File]::ReadAllText($presets)
@@ -108,7 +104,6 @@ jobs:
             }
           }
 
-          # 5. DWRITE_TEXT_ALIGNMENT di app/
           foreach ($f in @('app/UmxRenderer.h','app/UmxRenderer.cpp','app/UmxControls.cpp','app/UmxFullPage.cpp')) {
             if (Test-Path $f) {
               $txt = [System.IO.File]::ReadAllText($f)
@@ -120,7 +115,6 @@ jobs:
             }
           }
 
-          # 6. UmxRenderer.h: D2D1_MATRIX_3X2F -> D2D1::Matrix3x2F
           $rendererH = 'app/UmxRenderer.h'
           if (Test-Path $rendererH) {
             $txt = [System.IO.File]::ReadAllText($rendererH)
@@ -128,7 +122,6 @@ jobs:
             [System.IO.File]::WriteAllText($rendererH, $txt, $utf8)
           }
 
-          # 7. UmxRenderer.cpp: Resize() pada ID2D1HwndRenderTarget & DrawText (bukan DrawTextW)
           $rendererCpp = 'app/UmxRenderer.cpp'
           if (Test-Path $rendererCpp) {
             $txt = [System.IO.File]::ReadAllText($rendererCpp)
@@ -137,7 +130,6 @@ jobs:
             [System.IO.File]::WriteAllText($rendererCpp, $txt, $utf8)
           }
 
-          # 8. UmxWindow.cpp: windowsx.h & MAKEINTRESOURCEW(32512)
           $winCpp = 'app/UmxWindow.cpp'
           if (Test-Path $winCpp) {
             $txt = [System.IO.File]::ReadAllText($winCpp)
@@ -151,7 +143,6 @@ jobs:
             [System.IO.File]::WriteAllText($winCpp, $txt, $utf8)
           }
 
-          # 9. CVT1100: hindari duplikat RT_MANIFEST (name: 1) di resource.rc
           $rc = 'app/resource.rc'
           if (Test-Path $rc) {
             $txt = [System.IO.File]::ReadAllText($rc)
@@ -159,21 +150,20 @@ jobs:
             [System.IO.File]::WriteAllText($rc, $txt, $utf8)
           }
 
-          # 10. LNK2001/LNK2019: definisikan CLSID_MMDeviceEnumerator & IID_IMMDeviceEnumerator secara eksplisit
           $wasapiCpp = 'audio/UmxWasapiOutput.cpp'
           if (Test-Path $wasapiCpp) {
             $txt = [System.IO.File]::ReadAllText($wasapiCpp)
             if ($txt -notmatch 'CLSID_MMDeviceEnumerator\s*=') {
-              $guidBlock = @"
-#include <objbase.h>
-#include <mmdeviceapi.h>
-#pragma comment(lib, "mmdevapi.lib")
-extern "C" {
-  const CLSID CLSID_MMDeviceEnumerator = {0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};
-  const IID IID_IMMDeviceEnumerator = {0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};
-}
-"@
-              $txt = $guidBlock + "`r`n" + $txt
+              $lines = @(
+                '#include <objbase.h>',
+                '#include <mmdeviceapi.h>',
+                '#pragma comment(lib, "mmdevapi.lib")',
+                'extern "C" {',
+                '  const CLSID CLSID_MMDeviceEnumerator = {0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};',
+                '  const IID IID_IMMDeviceEnumerator = {0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};',
+                '}'
+              )
+              $txt = ($lines -join "`r`n") + "`r`n" + $txt
               [System.IO.File]::WriteAllText($wasapiCpp, $txt, $utf8)
             }
           }

@@ -17,30 +17,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract U-MX Windows M2 source zip (or use loose files)
-        shell: pwsh
-        run: |
-          $zip = Get-ChildItem -Path . -Filter 'U-MX-Windows-M2*.zip' -File |
-                 Sort-Object @{Expression='LastWriteTime'; Descending=$true},
-                             @{Expression='Name'; Descending=$true} |
-                 Select-Object -First 1
-          if ($zip) {
-            Write-Host "Extracting $($zip.Name) ($($zip.Length) bytes)"
-            $tmp = Join-Path $env:RUNNER_TEMP 'umx-m2-src'
-            if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
-            Expand-Archive -Path $zip.FullName -DestinationPath $tmp -Force
-            foreach ($item in 'CMakeLists.txt','README.md','build-windows.ps1','dsp','core','audio','app','tests') {
-              $src = Join-Path $tmp $item
-              if (-not (Test-Path $src)) { throw "Missing '$item' inside $($zip.Name)" }
-              Copy-Item -Path $src -Destination . -Recurse -Force
-            }
-          } elseif (Test-Path 'CMakeLists.txt') {
-            Write-Host 'Loose source tree detected; using files from repository root.'
-          } else {
-            throw 'Upload U-MX-Windows-M2-Cockpit.zip to the repository root (or commit the extracted source files).'
-          }
-          if (-not (Test-Path 'CMakeLists.txt')) { throw 'CMakeLists.txt missing after extraction' }
-
       - name: Set up MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
 

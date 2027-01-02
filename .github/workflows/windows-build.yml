@@ -69,7 +69,7 @@ jobs:
             }
           }
 
-          # 3. CMakeLists.txt: /O2 khusus Release, UMX_DSP_EXPORTS di test_dsp_golden, UmxPresets.cpp di test_portable_core, warning & manifest U-MX
+          # 3. CMakeLists.txt: /O2 khusus Release, UMX_DSP_EXPORTS di test_dsp_golden, UmxPresets.cpp di test_portable_core, warning, manifest & mmdevapi U-MX
           $cmake = 'CMakeLists.txt'
           if (Test-Path $cmake) {
             $txt = [System.IO.File]::ReadAllText($cmake)
@@ -90,6 +90,9 @@ jobs:
               }
               if ($txt -notmatch 'MANIFEST:NO') {
                 $txt += "`r`nif(MSVC)`r`n  target_link_options(U-MX PRIVATE /MANIFEST:NO)`r`nendif()`r`n"
+              }
+              if ($txt -notmatch '\bmmdevapi\b') {
+                $txt += "`r`ntarget_link_libraries(U-MX PRIVATE mmdevapi)`r`n"
               }
             }
             [System.IO.File]::WriteAllText($cmake, $txt, $utf8)
@@ -154,6 +157,16 @@ jobs:
             $txt = [System.IO.File]::ReadAllText($rc)
             $txt = [System.Text.RegularExpressions.Regex]::Replace($txt, '(?m)^.*\b(RT_MANIFEST|CREATEPROCESS_MANIFEST_RESOURCE_ID|24)\b.*$', '')
             [System.IO.File]::WriteAllText($rc, $txt, $utf8)
+          }
+
+          # 10. LNK2001/LNK2019: definisikan CLSID_MMDeviceEnumerator & IID_IMMDeviceEnumerator jika belum ada
+          $wasapiCpp = 'audio/UmxWasapiOutput.cpp'
+          if (Test-Path $wasapiCpp) {
+            $txt = [System.IO.File]::ReadAllText($wasapiCpp)
+            if ($txt -notmatch 'INITGUID') {
+              $txt = "#define INITGUID`r`n" + $txt
+              [System.IO.File]::WriteAllText($wasapiCpp, $txt, $utf8)
+            }
           }
 
       - name: Set up MSVC developer environment

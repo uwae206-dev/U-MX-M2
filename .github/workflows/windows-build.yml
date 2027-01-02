@@ -69,7 +69,7 @@ jobs:
             }
           }
 
-          # 3. CMakeLists.txt: /O2 khusus Release, UMX_DSP_EXPORTS di test_dsp_golden, UmxPresets.cpp di test_portable_core
+          # 3. CMakeLists.txt: /O2 khusus Release, UMX_DSP_EXPORTS di test_dsp_golden, UmxPresets.cpp di test_portable_core, warning U-MX
           $cmake = 'CMakeLists.txt'
           if (Test-Path $cmake) {
             $txt = [System.IO.File]::ReadAllText($cmake)
@@ -82,10 +82,13 @@ jobs:
               '(add_executable\(test_portable_core[\s\S]*?core/UmxDspGraph\.cpp)(\))',
               "`$1`r`n    core/UmxPresets.cpp`$2"
             )
+            if ($txt -match 'add_executable\(U-MX\b' -and $txt -notmatch 'wd4305') {
+              $txt += "`r`nif(MSVC)`r`n  target_compile_options(U-MX PRIVATE /wd4305 /wd4244)`r`nendif()`r`n"
+            }
             [System.IO.File]::WriteAllText($cmake, $txt, $utf8)
           }
 
-          # 4. C4333 di core/UmxPresets.cpp (pada MSVC wchar_t 16-bit, >> 18 memicu C4333)
+          # 4. C4333 di core/UmxPresets.cpp
           $presets = 'core/UmxPresets.cpp'
           if (Test-Path $presets) {
             $txt = [System.IO.File]::ReadAllText($presets)
@@ -95,7 +98,19 @@ jobs:
             }
           }
 
-          # 5. UmxRenderer.cpp: Resize() ada di ID2D1HwndRenderTarget, bukan ID2D1RenderTarget
+          # 5. DWRITE_TEXT_ALIGNMENT di app/
+          foreach ($f in @('app/UmxRenderer.h','app/UmxRenderer.cpp','app/UmxControls.cpp','app/UmxFullPage.cpp')) {
+            if (Test-Path $f) {
+              $txt = [System.IO.File]::ReadAllText($f)
+              $txt = $txt -replace '\bD2D1_TEXT_ALIGNMENT_CENTER\b', 'DWRITE_TEXT_ALIGNMENT_CENTER'
+              $txt = $txt -replace '\bD2D1_TEXT_ALIGNMENT_FAR\b', 'DWRITE_TEXT_ALIGNMENT_TRAILING'
+              $txt = $txt -replace '\bD2D1_TEXT_ALIGNMENT_NEAR\b', 'DWRITE_TEXT_ALIGNMENT_LEADING'
+              $txt = $txt -replace '\bD2D1_TEXT_ALIGNMENT\b', 'DWRITE_TEXT_ALIGNMENT'
+              [System.IO.File]::WriteAllText($f, $txt, $utf8)
+            }
+          }
+
+          # 6. UmxRenderer.cpp: Resize() pada ID2D1HwndRenderTarget
           $rendererCpp = 'app/UmxRenderer.cpp'
           if (Test-Path $rendererCpp) {
             $txt = [System.IO.File]::ReadAllText($rendererCpp)
@@ -103,7 +118,7 @@ jobs:
             [System.IO.File]::WriteAllText($rendererCpp, $txt, $utf8)
           }
 
-          # 6. UmxWindow.cpp: windowsx.h untuk GET_X_LPARAM/GET_Y_LPARAM & MAKEINTRESOURCEW(32512)
+          # 7. UmxWindow.cpp: windowsx.h & MAKEINTRESOURCEW(32512)
           $winCpp = 'app/UmxWindow.cpp'
           if (Test-Path $winCpp) {
             $txt = [System.IO.File]::ReadAllText($winCpp)

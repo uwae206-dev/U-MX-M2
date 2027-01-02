@@ -110,15 +110,24 @@ jobs:
             }
           }
 
-          # 6. UmxRenderer.cpp: Resize() pada ID2D1HwndRenderTarget
+          # 6. UmxRenderer.h: D2D1_MATRIX_3X2F -> D2D1::Matrix3x2F
+          $rendererH = 'app/UmxRenderer.h'
+          if (Test-Path $rendererH) {
+            $txt = [System.IO.File]::ReadAllText($rendererH)
+            $txt = $txt -replace '\bD2D1_MATRIX_3X2F\b', 'D2D1::Matrix3x2F'
+            [System.IO.File]::WriteAllText($rendererH, $txt, $utf8)
+          }
+
+          # 7. UmxRenderer.cpp: Resize() pada ID2D1HwndRenderTarget & DrawText (bukan DrawTextW)
           $rendererCpp = 'app/UmxRenderer.cpp'
           if (Test-Path $rendererCpp) {
             $txt = [System.IO.File]::ReadAllText($rendererCpp)
             $txt = $txt -replace 'rt_->Resize\(D2D1::SizeU\(pixelW, pixelH\)\);', 'if (auto* hrt = dynamic_cast<ID2D1HwndRenderTarget*>(rt_)) hrt->Resize(D2D1::SizeU(pixelW, pixelH));'
+            $txt = $txt -replace 'rt_->DrawTextW\(', 'rt_->DrawText('
             [System.IO.File]::WriteAllText($rendererCpp, $txt, $utf8)
           }
 
-          # 7. UmxWindow.cpp: windowsx.h & MAKEINTRESOURCEW(32512)
+          # 8. UmxWindow.cpp: windowsx.h & MAKEINTRESOURCEW(32512)
           $winCpp = 'app/UmxWindow.cpp'
           if (Test-Path $winCpp) {
             $txt = [System.IO.File]::ReadAllText($winCpp)

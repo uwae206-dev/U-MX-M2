@@ -69,7 +69,7 @@ jobs:
             }
           }
 
-          # 3. CMakeLists.txt: /O2 khusus Release, UMX_DSP_EXPORTS di test_dsp_golden, UmxPresets.cpp di test_portable_core, warning U-MX
+          # 3. CMakeLists.txt: /O2 khusus Release, UMX_DSP_EXPORTS di test_dsp_golden, UmxPresets.cpp di test_portable_core, warning & manifest U-MX
           $cmake = 'CMakeLists.txt'
           if (Test-Path $cmake) {
             $txt = [System.IO.File]::ReadAllText($cmake)
@@ -87,6 +87,9 @@ jobs:
                 $txt += "`r`nif(MSVC)`r`n  target_compile_options(U-MX PRIVATE /wd4305 /wd4244 /wd4100)`r`nendif()`r`n"
               } elseif ($txt -notmatch 'wd4100') {
                 $txt = $txt -replace '(/wd4305 /wd4244)', '/wd4305 /wd4244 /wd4100'
+              }
+              if ($txt -notmatch 'MANIFEST:NO') {
+                $txt += "`r`nif(MSVC)`r`n  target_link_options(U-MX PRIVATE /MANIFEST:NO)`r`nendif()`r`n"
               }
             }
             [System.IO.File]::WriteAllText($cmake, $txt, $utf8)
@@ -143,6 +146,14 @@ jobs:
             }
             $txt = $txt -replace 'LoadCursorW\(\s*nullptr\s*,\s*IDC_ARROW\s*\)', 'LoadCursorW(nullptr, MAKEINTRESOURCEW(32512))'
             [System.IO.File]::WriteAllText($winCpp, $txt, $utf8)
+          }
+
+          # 9. CVT1100: hindari duplikat RT_MANIFEST (name: 1) di resource.rc
+          $rc = 'app/resource.rc'
+          if (Test-Path $rc) {
+            $txt = [System.IO.File]::ReadAllText($rc)
+            $txt = [System.Text.RegularExpressions.Regex]::Replace($txt, '(?m)^.*\b(RT_MANIFEST|CREATEPROCESS_MANIFEST_RESOURCE_ID|24)\b.*$', '')
+            [System.IO.File]::WriteAllText($rc, $txt, $utf8)
           }
 
       - name: Set up MSVC developer environment
